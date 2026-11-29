@@ -1,0 +1,14 @@
+#!/bin/sh
+# Перед коммитом запускаются линтер и smoke-тесты. Если что-то падает, коммит отменяется.
+# Включение хука: git config core.hooksPath .githooks
+
+PYTHON=python3
+if [ -x .venv/bin/python ]; then
+    PYTHON=.venv/bin/python
+fi
+
+echo "pre-commit: проверка кода ruff"
+"$PYTHON" -m ruff check . || exit 1
+
+echo "pre-commit: smoke-тесты"
+HEADLESS=1 "$PYTHON" -m pytest -m smoke -q -p no:cacheprovider || exit 1
