@@ -31,4 +31,5 @@ git config core.hooksPath .githooks
 
 `.github/workflows/ci.yml`: smoke — на каждый push, smoke и regression параллельно — на
 Pull Request в `main`, весь набор — каждую ночь и по ручному запуску. Allure-отчёт и скриншоты
-сохраняются как артефакты сборки, отчёт из `main` публикуется на GitHub Pages.
+сохраняются как артефакты сборки. На GitHub Pages публикуется отчёт полного набора из `main`
+(ночной и ручной запуски) вместе с историей прошлых сборок для графика Trend.
