@@ -6,7 +6,7 @@ from pages.base_page import BasePage
 class LoginPage(BasePage):
     USERNAME = (By.ID, "user-name")
     PASSWORD = (By.ID, "password")
-    LOGIN_BUTTON = (By.ID, "login-button")
+    LOGIN_BUTTON = (By.ID, "login-btn")
     ERROR = (By.CSS_SELECTOR, '[data-test="error"]')
 
     def open(self, url):
