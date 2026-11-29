@@ -1,6 +1,6 @@
 import pytest
 
-from data.products import BACKPACK_ID, BACKPACK_NAME
+from data.products import BACKPACK_ID, BACKPACK_NAME, PRODUCTS_COUNT
 from pages.cart_page import CartPage
 from pages.login_page import LoginPage
 from tests.base_test import BaseTest
@@ -39,7 +39,7 @@ class TestShop(BaseTest):
         inventory = self.log_in()
         inventory.sort_by("hilo")
         prices = inventory.prices()
-        assert prices[0] == max(prices)
+        assert len(prices) == PRODUCTS_COUNT
         assert prices == sorted(prices, reverse=True)
 
     @pytest.mark.regression

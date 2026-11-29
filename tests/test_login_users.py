@@ -1,6 +1,7 @@
 import pytest
 
 from data.login_data import LoginDataProvider
+from data.products import PRODUCTS_COUNT
 from pages.inventory_page import InventoryPage
 from tests.base_test import BaseTest
 
@@ -18,5 +19,7 @@ class TestLoginUsers(BaseTest):
             assert login.error_text() == case.error
         else:
             images = InventoryPage(self.driver, timeout).wait_loaded().image_sources()
-            unique_images = 1 if case.broken_images else len(images)
+            assert len(images) == PRODUCTS_COUNT
+            # У problem_user у всех товаров одна и та же картинка-заглушка
+            unique_images = 1 if case.broken_images else PRODUCTS_COUNT
             assert len(set(images)) == unique_images

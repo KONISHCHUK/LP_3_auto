@@ -6,7 +6,9 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 0 * * *"  # каждую ночь в 03:00 по Москве
+    # Каждую ночь в 03:17 по Москве. Начало часа не выбрано: в это время GitHub
+    # чаще всего задерживает запуски по расписанию.
+    - cron: "17 0 * * *"
   workflow_dispatch:
 
 permissions:
@@ -36,7 +38,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # push — только smoke, PR в main — smoke и regression параллельно, по расписанию — всё
+        # push — только smoke, PR в main — smoke и regression параллельно,
+        # по расписанию и при ручном запуске — всё
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["smoke", "regression"]' || github.event_name == 'push' && '["smoke"]' || '["full"]') }}
     env:
       HEADLESS: "1"
@@ -62,20 +65,26 @@ jobs:
         with:
           name: results-${{ matrix.suite }}
           path: reports/
-          if-no-files-found: ignore
+          if-no-files-found: warn
 
   report:
     name: Allure report
     needs: tests
-    if: always()
+    # Отчёт строится и после упавших тестов, но не после отмены и не после ошибки сборки
+    if: ${{ !cancelled() && needs.tests.result != 'skipped' }}
     runs-on: ubuntu-latest
     env:
       ALLURE_VERSION: 2.46.2
+      PAGES_URL: https://konishchuk.github.io/LP_3_auto/
+      # На Pages попадает только полный набор: ночной запуск и ручной запуск из main
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     steps:
       - name: Download results
         uses: actions/download-artifact@v8
         with:
-          pattern: results-*
+          # regression включает smoke, поэтому для PR берётся только он, иначе smoke-тесты
+          # попали бы в отчёт дважды и выглядели бы как перезапуски
+          pattern: ${{ github.event_name == 'pull_request' && 'results-regression' || 'results-*' }}
           path: results
           merge-multiple: true
 
@@ -87,6 +96,27 @@ jobs:
 
       - name: Generate Allure report
         run: |
+          if ! ls results/allure-results/*-result.json > /dev/null 2>&1; then
+            echo "::error::Нет результатов тестов"
+            exit 1
+          fi
+          # История прошлых отчётов с Pages нужна для графиков Trend
+          if [ "$PUBLISH" = "true" ]; then
+            mkdir -p results/allure-results/history
+            for f in history.json history-trend.json duration-trend.json categories-trend.json retry-trend.json; do
+              curl -fsS "${PAGES_URL}history/$f" -o "results/allure-results/history/$f" || echo "нет $f"
+            done
+          fi
+          cat > results/allure-results/executor.json << EOF
+          {
+            "name": "GitHub Actions",
+            "type": "github",
+            "buildOrder": ${{ github.run_number }},
+            "buildName": "CI #${{ github.run_number }} (${{ github.event_name }})",
+            "buildUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+            "reportUrl": "${PAGES_URL}"
+          }
+          EOF
           curl -fsSL --retry 3 --retry-delay 5 -o allure.tgz \
             "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz"
           tar -xzf allure.tgz
@@ -107,7 +137,7 @@ jobs:
           path: test-report/
 
       - name: Upload Pages artifact
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: env.PUBLISH == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: allure-report
@@ -115,7 +145,7 @@ jobs:
   pages:
     name: Publish to GitHub Pages
     needs: report
-    if: always() && needs.report.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: ${{ !cancelled() && needs.report.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
