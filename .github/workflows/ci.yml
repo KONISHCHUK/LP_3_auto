@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 0 * * *"  # каждую ночь в 03:00 по Москве
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Build
+        run: |
+          ruff check .
+          python -m compileall -q conftest.py data pages tests
+          pytest --collect-only -q -n 0 -m ""
+
+  tests:
+    name: Tests (${{ matrix.suite }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # push — только smoke, PR в main — smoke и regression параллельно, по расписанию — всё
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["smoke", "regression"]' || github.event_name == 'push' && '["smoke"]' || '["full"]') }}
+    env:
+      HEADLESS: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Run ${{ matrix.suite }}
+        timeout-minutes: ${{ matrix.suite == 'smoke' && 2 || 20 }}
+        run: |
+          if [ "${{ matrix.suite }}" = "full" ]; then
+            pytest -m ""
+          else
+            pytest -m "${{ matrix.suite }}"
+          fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-${{ matrix.suite }}
+          path: reports/
+          if-no-files-found: ignore
+
+  report:
+    name: Allure report
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      ALLURE_VERSION: 2.46.2
+    steps:
+      - name: Download results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: results-*
+          path: results
+
+      - name: Merge results
+        run: |
+          mkdir -p allure-results screenshots
+          for dir in results/*/; do
+            cp -r "${dir}allure-results/." allure-results/ 2>/dev/null || true
+            cp -r "${dir}screenshots/." screenshots/ 2>/dev/null || true
+          done
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Generate Allure report
+        run: |
+          curl -sSL -o allure.tgz "https://repo.maven.apache.org/maven2/io/qameta/allure/allure-commandline/${ALLURE_VERSION}/allure-commandline-${ALLURE_VERSION}.tgz"
+          tar -xzf allure.tgz
+          ALLURE="allure-${ALLURE_VERSION}/bin/allure"
+          "$ALLURE" generate allure-results --clean -o allure-report
+          "$ALLURE" generate allure-results --clean --single-file -o allure-single
+          mkdir -p test-report
+          cp allure-single/index.html test-report/allure-report.html
+          cp -r screenshots test-report/
+
+      - name: Upload report
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report
+          path: test-report/
+
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: allure-report
+
+  pages:
+    name: Publish to GitHub Pages
+    needs: report
+    if: always() && needs.report.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
