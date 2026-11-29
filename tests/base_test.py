@@ -38,10 +38,13 @@ class BaseTest:
         self.settings = settings
         self._local.driver = create_driver(settings)
         yield
-        report = getattr(request.node, "rep_call", None)
-        if report is not None and report.failed:
-            self.save_screenshot(request.node.name)
-        self._local.driver.quit()
+        try:
+            report = getattr(request.node, "rep_call", None)
+            if report is not None and report.failed:
+                self.save_screenshot(request.node.name)
+        finally:
+            # Браузер закрывается, даже если скриншот снять не удалось
+            self._local.driver.quit()
 
     def save_screenshot(self, test_name):
         path = self.settings.screenshots_dir / f"{test_name}.png"
